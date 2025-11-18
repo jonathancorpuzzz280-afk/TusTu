@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TusTu</title>
+<style>
+  body {
+    font-family: "Segoe UI", sans-serif;
+    background: #f4f7fb;
+    color: #2d3436;
+    margin: 0;
+    padding: 20px;
+  }
+  h1, h2 { text-align: center; }
+  .container { max-width: 700px; margin: auto; }
+  .section {
+    background: white;
+    padding: 20px;
+    border-radius: 14px;
+    box-shadow: 0 3px 10px rgba(0,0,0,0.08);
+    margin-top: 20px;
+  }
+  input, textarea, select, button {
+    width: 100%;
+    padding: 10px;
+    margin: 8px 0;
+    border-radius: 8px;
+    border: 1px solid #ccc;
+    font-size: 15px;
+  }
+  button {
+    background: #0984e3;
+    color: white;
+    border: none;
+    cursor: pointer;
+    font-weight: 600;
+    transition: background 0.3s;
+  }
+  button:hover { background: #74b9ff; }
+
+  .declaration button {
+    width: auto;
+    padding: 5px 10px;
+    margin-right: 5px;
+    font-size: 13px;
+    border-radius: 6px;
+  }
+  .emotion-item, .declaration {
+    background: #f1f2f6;
+    padding: 10px;
+    border-radius: 10px;
+    margin-top: 10px;
+  }
+  .emotion-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .emotion-controls button {
+    width: auto;
+    background: #636e72;
+    padding: 6px 10px;
+    margin-left: 5px;
+    font-size: 13px;
+  }
+  .emotion-controls button:hover { background: #b2bec3; }
+  .danger { background: #d63031; }
+  .danger:hover { background: #ff7675; }
+  .info { font-size: 14px; color: #636e72; }
+  video { width: 100%; margin-top: 8px; border-radius: 8px; }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <h1>TusTu</h1>
+  <p style="text-align:center;">
+    Esta aplicación te ayudará a comprender tus emociones y afrontar tus adicciones.  
+    Empieza registrando tus emociones más habituales y luego selecciona la modalidad que más se adapte a tu estado actual.
+  </p>
+
+  <!-- Registro de emociones -->
+  <div class="section">
+    <h2>1️⃣ Registrar Emociones</h2>
+    <input type="text" id="emotionInput" placeholder="Escribe una emoción (ej. ansiedad, calma, enojo)...">
+    <button onclick="addEmotion()">Agregar emoción</button>
+    <div id="emotionList"></div>
+    <button class="danger" onclick="resetAll()">🔁 Reiniciar todo</button>
+  </div>
+
+  <!-- Selección de modalidad -->
+  <div class="section">
+    <h2>2️⃣ Elegir Modalidad</h2>
+    <select id="levelSelect" onchange="selectLevel()">
+      <option value="">Selecciona una modalidad...</option>
+      <option value="1">Nivel 1: Normal</option>
+      <option value="2">Nivel 2: Malestar</option>
+      <option value="3">Nivel 3: Urgencia</option>
+    </select>
+    <div id="levelDescription" class="info"></div>
+  </div>
+
+  <!-- Declaraciones -->
+  <div id="declarationsSection" class="section" style="display:none;">
+    <h2>3️⃣ Declaraciones por Emoción</h2>
+    <p class="info">Agrega tus declaraciones según la modalidad seleccionada.</p>
+    <div id="declarationsList"></div>
+  </div>
+</div>
+
+<script>
+/* ---------------------------
+   VARIABLES Y DATOS GUARDADOS
+--------------------------- */
+let emotions = JSON.parse(localStorage.getItem('emotions')) || [];
+let declarations = JSON.parse(localStorage.getItem('declarations')) || {};
+let selectedLevel = localStorage.getItem('selectedLevel') || '';
+let db; // base de datos IndexedDB
+
+/* ---------------------------
+   INDEXEDDB PARA VIDEOS
+--------------------------- */
+function initDB() {
+  const request = indexedDB.open("TusTuDB", 1);
+  request.onupgradeneeded = e => {
+    db = e.target.result;
+    if (!db.objectStoreNames.contains("videos")) {
+      db.createObjectStore("videos", { keyPath: "id" });
+    }
+  };
+  request.onsuccess = e => { db = e.target.result; renderDeclarations(); };
+  request.onerror = e => console.error("Error DB", e);
+}
+
+function saveVideoToDB(id, blob) {
+  const tx = db.transaction("videos", "readwrite");
+  tx.objectStore("videos").put({ id, blob });
+}
+
+function getVideoFromDB(id) {
+  return new Promise((resolve) => {
+    const tx = db.transaction("videos", "readonly");
+    const req = tx.objectStore("videos").get(id);
+    req.onsuccess = () => resolve(req.result ? req.result.blob : null);
+  });
+}
+
+function deleteVideoFromDB(id) {
+  const tx = db.transaction("videos", "readwrite");
+  tx.objectStore("videos").delete(id);
+}
+
+/* ---------------------------
+   FUNCIONES PRINCIPALES
+--------------------------- */
+function saveData() {
+  localStorage.setItem('emotions', JSON.stringify(emotions));
+  localStorage.setItem('declarations', JSON.stringify(declarations));
+  localStorage.setItem('selectedLevel', selectedLevel);
+}
+
+function renderEmotions() {
+  const list = document.getElementById('emotionList');
+  list.innerHTML = '';
+  emotions.forEach((emotion, i) => {
+    const div = document.createElement('div');
+    div.className = 'emotion-item';
+    div.innerHTML = `
+      <div class="emotion-header">
+        <strong>${emotion}</strong>
+        <div class="emotion-controls">
+          <button onclick="editEmotion(${i})">Editar</button>
+          <button onclick="deleteEmotion(${i})" class="danger">Borrar</button>
+        </div>
+      </div>`;
+    list.appendChild(div);
+  });
+}
+
+function addEmotion() {
+  const input = document.getElementById('emotionInput');
+  const val = input.value.trim();
+  if (val && !emotions.includes(val)) {
+    emotions.push(val);
+    declarations[val] = declarations[val] || {};
+    input.value = '';
+    saveData();
+    renderEmotions();
+    renderDeclarations();
+  }
+}
+
+function editEmotion(index) {
+  const newName = prompt("Edita el nombre de la emoción:", emotions[index]);
+  if (newName && !emotions.includes(newName)) {
+    const old = emotions[index];
+    emotions[index] = newName;
+    declarations[newName] = declarations[old];
+    delete declarations[old];
+    saveData();
+    renderEmotions();
+    renderDeclarations();
+  }
+}
+
+function deleteEmotion(index) {
+  const emo = emotions[index];
+  delete declarations[emo];
+  emotions.splice(index, 1);
+  saveData();
+  renderEmotions();
+  renderDeclarations();
+}
+
+function resetAll() {
+  if (confirm("¿Seguro que deseas borrar todos los datos?")) {
+    emotions = [];
+    declarations = {};
+    selectedLevel = '';
+    saveData();
+    localStorage.clear();
+    indexedDB.deleteDatabase("TusTuDB");
+    location.reload();
+  }
+}
+
+function selectLevel() {
+  const val = document.getElementById('levelSelect').value;
+  selectedLevel = val;
+  let desc = '';
+  if (val == '1') desc = '🟢 Nivel Normal: Escribe tu punto de vista en cada emoción y luego ponlo en una balanza para conocer  si debes hacer un cambio y eliminar la adicción';
+  if (val == '2') desc = '🟡 Nivel Malestar: Describe las consecuencias de la adicción y ten en cuenta los beneficios (si existen). compáralos para conocer si vale la pena seguir igual o hacer un cambio y eliminar la adicción';
+  if (val == '3') desc = '🔴 Nivel Urgencia: Graba videos en dónde hables de las consecuencias y motivos para dejar la adicción';
+  document.getElementById('levelDescription').innerHTML = desc;
+  document.getElementById('declarationsSection').style.display = val ? 'block' : 'none';
+  saveData();
+  renderDeclarations();
+}
+
+/* ---------------------------
+   DECLARACIONES
+--------------------------- */
+async function renderDeclarations() {
+  const container = document.getElementById('declarationsList');
+  container.innerHTML = '';
+  if (!selectedLevel || emotions.length === 0) return;
+
+  for (const emotion of emotions) {
+    const data = declarations[emotion] || {};
+    let content = '';
+
+    if (selectedLevel == '1' || selectedLevel == '2') {
+      content = `
+        <textarea id="dec-${emotion}" placeholder="${selectedLevel == '1' ? 'Tu punto de vista...' : 'Consecuencias y beneficios...'}">${data[selectedLevel] || ''}</textarea>
+      `;
+    } else if (selectedLevel == '3') {
+      const videoBlob = await getVideoFromDB(`${emotion}-lvl${selectedLevel}`);
+      const videoPreview = videoBlob ? `<video controls src="${URL.createObjectURL(videoBlob)}"></video>` : '';
+      content = `
+        <input type="file" accept="video/*" id="dec-${emotion}" onchange="saveVideo(event, '${emotion}')">
+        ${videoPreview}
+      `;
+    }
+
+    const div = document.createElement('div');
+    div.className = 'declaration';
+    div.innerHTML = `
+      <strong>${emotion}</strong><br>
+      ${content}
+      <div style="margin-top:6px;">
+        <button onclick="saveDeclaration('${emotion}')">Guardar</button>
+        <button onclick="editDeclaration('${emotion}')" style="background:#636e72;">Editar</button>
+        <button onclick="deleteDeclaration('${emotion}')" class="danger">Eliminar</button>
+      </div>
+    `;
+    container.appendChild(div);
+  }
+}
+
+function saveDeclaration(emotion) {
+  const input = document.getElementById(`dec-${emotion}`);
+  if (selectedLevel == '1' || selectedLevel == '2') {
+    declarations[emotion][selectedLevel] = input.value;
+    saveData();
+    alert("Declaración guardada ✅");
+  } else {
+    alert("Para guardar un video, selecciona un archivo nuevo.");
+  }
+}
+
+function editDeclaration(emotion) {
+  if (selectedLevel == '3') {
+    alert("Para editar un video, selecciona uno nuevo.");
+  } else {
+    const newText = prompt("Edita tu declaración:", declarations[emotion][selectedLevel] || '');
+    if (newText !== null) {
+      declarations[emotion][selectedLevel] = newText;
+      saveData();
+      renderDeclarations();
+    }
+  }
+}
+
+function deleteDeclaration(emotion) {
+  if (confirm("¿Eliminar esta declaración?")) {
+    if (selectedLevel == '3') deleteVideoFromDB(`${emotion}-lvl${selectedLevel}`);
+    delete declarations[emotion][selectedLevel];
+    saveData();
+    renderDeclarations();
+  }
+}
+
+function saveVideo(event, emotion) {
+  const file = event.target.files[0];
+  if (!file) return;
+  saveVideoToDB(`${emotion}-lvl${selectedLevel}`, file);
+  alert("🎥 Video guardado correctamente");
+  renderDeclarations();
+}
+
+/* ---------------------------
+   INICIALIZAR
+--------------------------- */
+initDB();
+renderEmotions();
+if (selectedLevel) {
+  document.getElementById('levelSelect').value = selectedLevel;
+  selectLevel();
+}
+</script>
+
+</body>
+</html>
